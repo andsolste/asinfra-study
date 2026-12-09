@@ -371,6 +371,7 @@ p.timer-status.is-loading { color: var(--blue); }
 .native-period-form { min-width: 0; max-width: 36rem; }
 .native-period-form input[type="datetime-local"] { min-width: 0; width: 100%; max-width: 100%; appearance: none; }
 .native-period-form > .secondary-button { margin-top: var(--space-2); }
+.native-period-delete { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--border); }
 .history-form legend, .subject-form legend { margin-bottom: var(--space-4); font-size: 1rem; font-weight: 600; }
 .history-form h4 { margin-bottom: var(--space-2); }
 .history-segments > li { padding-block: var(--space-4); border-top: 1px solid var(--border); }

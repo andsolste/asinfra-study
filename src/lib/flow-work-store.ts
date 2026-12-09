@@ -1,5 +1,5 @@
 import type { FlowCatalog, FlowCommand, FlowState, FlowSnapshot, createFlowApi } from './flow-work.ts'
-import { activityUsable, FlowActionError } from './flow-work.ts'
+import { activityUsable, FlowActionError, segmentRevision } from './flow-work.ts'
 import { TaskActionError, taskApplied } from './flow-tasks.ts'
 import type { TaskCommand } from './flow-tasks.ts'
 type Command = FlowCommand | TaskCommand
@@ -14,7 +14,7 @@ type Options = { timezone: () => string | null; clock?: () => number }
 
 function matchesTimerCommand(command: TimerCommand, state: State) {
   const current = state.data?.current
-  if (!current || current.work_day.id !== command.dayId || current.segments.length !== command.expectedCount) return false
+  if (!current || current.work_day.id !== command.dayId || segmentRevision(current) !== command.expectedCount) return false
   const open = current.segments.find(segment => segment.ended_at === null)
   if ((open?.id ?? null) !== command.expectedId) return false
   if (command.nextId === null) return Boolean(open)
@@ -45,8 +45,9 @@ export function createFlowStore(api: ReturnType<typeof createFlowApi>, options: 
       api.load(signal, options.timezone()).then(data => ({ data, received: clock() })), api.catalog(signal),
     ])
     let closed = state.closed
-    if (!work.data.current && previous) {
-      const final = await api.snapshot(signal, previous.work_day.id)
+    const lastDay = previous ?? closed
+    if (!work.data.current && lastDay) {
+      const final = await api.snapshot(signal, lastDay.work_day.id)
       if (final?.work_day.ended_at) closed = final
     }
     return { ...work, catalog, closed, readRevision }

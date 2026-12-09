@@ -6,16 +6,17 @@ import { activityName, activityUsable, flowDurations } from '../lib/flow-work'
 import type { FlowActivity } from '../lib/flow-work'
 import { dayDetails } from '../lib/day-details'
 import type { DayPeriodEditor } from '../lib/day-details'
-import type { NativeSegmentCorrection } from '../lib/native-period'
+import type { NativeSegmentCorrection, NativeSegmentDeletion } from '../lib/native-period'
 import { pauseActivityCommand, startActivityCommand } from '../lib/flow-activity'
 import { formatDuration } from '../lib/study-sessions'
 import DetailPanel from './DetailPanel'
 import FlowFeedback from './FlowFeedback'
 import NativePeriodForm from './NativePeriodForm'
 
-export default function FlowTimer({ data, organizationVersion, onCutover, active = true, fallbackFocus, mutationBusy = false, history, onCorrect, focus }: {
+export default function FlowTimer({ data, organizationVersion, onCutover, active = true, fallbackFocus, mutationBusy = false, history, onCorrect, onDelete, focus }: {
   data: FlowWorkspaceData; organizationVersion: readonly { id: string }[]; onCutover: () => void; active?: boolean; fallbackFocus?: HTMLElement | null; mutationBusy?: boolean
   history?: FlowHistoryData; onCorrect?: (input: NativeSegmentCorrection) => Promise<boolean>
+  onDelete?: (input: NativeSegmentDeletion) => Promise<boolean>
   focus?: ReactNode
 }) {
   const [editor, setEditor] = useState<DayPeriodEditor | null>(null)
@@ -67,10 +68,10 @@ export default function FlowTimer({ data, organizationVersion, onCutover, active
       else periodHeading.current?.focus()
     })
   }
-  async function correctPeriod(input: NativeSegmentCorrection) {
-    if (staleEditor || correctionUnavailable || !onCorrect) return false
+  async function changePeriod(input: NativeSegmentCorrection | NativeSegmentDeletion) {
+    if (staleEditor || correctionUnavailable) return false
     setCorrecting(true)
-    try { return await onCorrect(input) }
+    try { return ('desired' in input ? await onCorrect?.(input) : await onDelete?.(input)) ?? false }
     finally { setCorrecting(false) }
   }
 
@@ -169,12 +170,13 @@ export default function FlowTimer({ data, organizationVersion, onCutover, active
           <p>{detailDay.work_day.logical_date} · {detailDay.work_day.timezone}{detailDay.work_day.ended_at && ' · Sist avsluttede dag i denne fanen'}</p>
           <p className="timer-meta">Dagen avsluttes ved {local(detailDay.work_day.cutoff_at)}. Pause er nok når du er ferdig for nå.</p>
           <dl className="flow-day-metrics"><div><dt>Faktisk arbeidstid</dt><dd>{formatDuration(detailTotals.work)}</dd></div>
-            <div><dt>Dagen startet</dt><dd>{local(detailDay.work_day.started_at)}</dd></div>
+            <div><dt>Dagen startet</dt><dd>{detailDay.segments.length ? local(detailDay.work_day.started_at) : 'Ingen registrert start'}</dd></div>
             <div><dt>Pause</dt><dd>{formatDuration(detailTotals.pause)}</dd></div></dl>
           <h3 ref={periodHeading} tabIndex={-1}>Arbeidsperioder</h3><p className="timer-meta">Gap mellom arbeidsperiodene er pauser. Tiden før første aktivitet teller ikke. Pause en pågående periode før du redigerer den.</p>
           {history?.listError && <div role="alert"><p className="auth-error">{history.listError}</p>
             <button type="button" className="secondary-button" disabled={panelBusy} onClick={() => { void history.reload(); void data.reload() }}>Hent grunnlag på nytt</button></div>}
           {history?.notice && <p role="status">{history.notice}</p>}
+          {!detailDay.segments.length && <p>Ingen registrerte arbeidsperioder.</p>}
           <ol className="flow-period-list">{detailDay.segments.map(s => {
             const label = activityName({ areaId: s.area_id, taskId: s.task_id }, data.catalog)
             return <li key={s.id}><p><time dateTime={s.started_at}>{local(s.started_at)}</time> → {s.ended_at ? <time dateTime={s.ended_at}>{local(s.ended_at)}</time> : 'Pågår'}</p>
@@ -189,7 +191,7 @@ export default function FlowTimer({ data, organizationVersion, onCutover, active
                 catalog={data.catalog} now={() => serverNow} busy={correcting || history.mutation !== null}
                 blocked={staleEditor || history.correctionBlocked === s.id} disabled={correctionUnavailable}
                 error={staleEditor ? 'Arbeidsperioden er endret. Avbryt og åpne editoren fra oppdatert status.' : history.error}
-                onSave={correctPeriod} onClose={closeEditor} />}
+                onSave={changePeriod} onDelete={onDelete && changePeriod} onClose={closeEditor} />}
             </li>
           })}</ol>
         </> : <p>Ingen aktiv Flow-dag. Arbeid i dag er 0 min. En ny dag opprettes først når du begynner å arbeide.</p>}

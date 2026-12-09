@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FlowHistoryData } from '../hooks/useFlowHistory'
 import type { useSubjects } from '../hooks/useSubjects'
 import type { FlowCatalog, FlowSnapshot } from '../lib/flow-work'
-import type { NativeSegmentCorrection } from '../lib/native-period'
+import type { NativeSegmentCorrection, NativeSegmentDeletion } from '../lib/native-period'
 import { activityName } from '../lib/flow-work'
 import { dateLabel, validZone } from '../lib/flow-statistics'
 import { dayTimeline, nativeHistoryWork, withNativeEditorRow } from '../lib/flow-history'
@@ -19,8 +19,9 @@ function dayAreas(segments: readonly FlowWorkSegment[], catalog: FlowCatalog) {
   const names = [...new Set(segments.map(s => s.area_id))].map(areaId => activityName({ areaId, taskId: null }, catalog).area)
   return names.slice(0, 2).join(' · ') + (names.length > 2 ? ` · +${names.length - 2} andre` : '')
 }
-export default function FlowHistory({ data, subjects, catalog, onCorrect = data.correctNative, correctionUnavailable = false }: {
+export default function FlowHistory({ data, subjects, catalog, onCorrect = data.correctNative, onDelete = data.deleteNative, correctionUnavailable = false }: {
   data: FlowHistoryData; subjects: ReturnType<typeof useSubjects>; catalog: FlowCatalog; onCorrect?: (input: NativeSegmentCorrection) => Promise<boolean>; correctionUnavailable?: boolean
+  onDelete?: (input: NativeSegmentDeletion) => Promise<boolean>
 }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [segment, setSegment] = useState<{ key: string; value: FlowWorkSegment; snapshot: FlowSnapshot } | null>(null)
@@ -49,7 +50,7 @@ export default function FlowHistory({ data, subjects, catalog, onCorrect = data.
     <header className="panel-heading"><div><p className="section-label">Konkrete arbeidsdager</p><h2 id="history-title" ref={heading} tabIndex={-1}>Arbeidslogg</h2></div>
       <button type="button" className="text-button" disabled={busy || !!editing || !!segment} onClick={() => void data.reload()}>Hent på nytt</button></header>
     <p className="timer-meta">Avsluttet arbeid, nyeste først. Åpne en dag for arbeidsperioder og korrigering. Pågående arbeid finner du under Arbeid.</p>
-    <p role="status">{data.status === 'loading' ? data.rows.length ? 'Oppdaterer arbeidsloggen …' : 'Henter arbeidslogg …' : busy ? 'Lagrer og kontrollerer …' : data.loadingMore ? 'Henter flere …' : data.notice}</p>
+    <p role="status">{data.status === 'loading' ? data.rows.length ? 'Oppdaterer arbeidsloggen …' : 'Henter arbeidslogg …' : busy ? 'Oppdaterer …' : data.loadingMore ? 'Henter flere …' : data.notice}</p>
     {data.error && <p role="alert" className="auth-error">{data.error}</p>}
     {data.listError && <div role="alert"><p className="auth-error">{data.listError}</p><button type="button" disabled={busy} onClick={() => { close(); void data.reload() }}>Prøv igjen</button></div>}
     {data.status === 'ready' && !rows.length && <p>Ingen avsluttede arbeidsdager eller tidligere registreringer ennå.</p>}
@@ -59,7 +60,8 @@ export default function FlowHistory({ data, subjects, catalog, onCorrect = data.
           <p className="history-date">Flow-dag{entry.snapshot.segments.length > 0 && ` · ${dayAreas(entry.snapshot.segments, catalog)}`}</p>
         </div><p className="history-work"><span>Arbeidstid</span><strong>{formatDuration(nativeHistoryWork(entry.snapshot))}</strong></p></header>
         <details className="history-periods"><summary>Vis tidslinje · {entry.snapshot.segments.length} arbeidsperioder</summary>
-          <p className="history-date">{entry.snapshot.work_day.timezone} · Første aktivitet {localTime(entry.started_at, entry.snapshot.work_day.timezone)}<br />Dagregistreringen lukket {localTime(entry.snapshot.work_day.ended_at ?? entry.snapshot.work_day.cutoff_at, entry.snapshot.work_day.timezone)}</p>
+          <p className="history-date">{entry.snapshot.work_day.timezone}{entry.snapshot.segments.length > 0 && ` · Første aktivitet ${localTime(entry.started_at, entry.snapshot.work_day.timezone)}`}<br />Dagregistreringen lukket {localTime(entry.snapshot.work_day.ended_at ?? entry.snapshot.work_day.cutoff_at, entry.snapshot.work_day.timezone)}</p>
+          {!entry.snapshot.segments.length && <p>Ingen registrerte arbeidsperioder.</p>}
           <ol className="flow-history-timeline">{dayTimeline(entry.snapshot).map(period => {
             const labels = activityName({ areaId: period.areaId, taskId: period.taskId }, catalog)
             const original = entry.snapshot.segments.find(s => s.id === period.segmentId)
@@ -71,7 +73,7 @@ export default function FlowHistory({ data, subjects, catalog, onCorrect = data.
                   onClick={event => { editorOpener.current = event.currentTarget; editorRow.current = entry.key; data.prepareCorrection(); setSegment({ key: entry.key, value: original, snapshot: entry.snapshot }) }}>Rediger arbeidsperiode</button>}
               </>}
               {segment?.key === entry.key && segment.value.id === period.segmentId && <NativePeriodForm key={segment.value.id} snapshot={segment.snapshot} segment={segment.value}
-                catalog={catalog} now={data.now} busy={busy} blocked={data.correctionBlocked === segment.value.id} disabled={correctionUnavailable || data.status !== 'ready'} error={data.error} onSave={onCorrect} onClose={close} />}
+                catalog={catalog} now={data.now} busy={busy} blocked={data.correctionBlocked === segment.value.id} disabled={correctionUnavailable || data.status !== 'ready'} error={data.error} onSave={onCorrect} onDelete={onDelete} onClose={close} />}
             </li>
           })}</ol>
           <p className="timer-meta">Pause før første aktivitet telles ikke. Eventuell siste pause varer til lagret slutt/dagsgrense. Korriger arbeidsperioder uten å endre arbeidsdagens identitet.</p>
@@ -97,7 +99,7 @@ export default function FlowHistory({ data, subjects, catalog, onCorrect = data.
     }}>{data.loadingMore ? 'Henter flere …' : 'Vis flere'}</button>}
     <details className="statistics-policy history-policy"><summary>Om arbeidsloggen og eldre registreringer</summary>
       <p>Listen er paginert, ikke filtrert etter perioden i Oversikt. Flow-dager bruker lagret dato og tidssone. Eldre klokkeslett vises i {validZone(data.timezone) ? data.timezone : 'absolutt ISO-format'}; de har ikke lagret historisk tidssone.</p>
-      <p>Native arbeidsperioder kan få korrigert start, slutt, område og oppgave. Samme start og slutt gir 0 min, uten sletting. Eldre registreringer har egen redigering og sletting.</p>
+      <p>Du kan korrigere eller slette avsluttede arbeidsperioder. Samme start og slutt gir 0 min, uten sletting. Eldre registreringer har egen redigering og sletting.</p>
     </details>
   </section>
 }

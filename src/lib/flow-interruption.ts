@@ -1,5 +1,6 @@
 import type { createFlowStore } from './flow-work-store.ts'
 import { pauseActivityCommand } from './flow-activity.ts'
+import { segmentRevision } from './flow-work.ts'
 
 export const FLOW_GAP_MS = 30 * 60 * 1000
 export const FLOW_CHECKPOINT_MAX_AGE_MS = 48 * 60 * 60 * 1000
@@ -15,7 +16,7 @@ const same = (a: Identity | null, b: Identity | null) => Boolean(a && b && a.day
 const ready = (state: ReturnType<Store['getSnapshot']>) => ['running', 'paused', 'idle'].includes(state.phase) && !state.pending
 function identity(store: Store): Identity | null {
   const current = store.getSnapshot().data?.current, open = current?.segments.find(s => s.ended_at === null)
-  return current && !current.work_day.ended_at && open ? { dayId: current.work_day.id, segmentId: open.id, count: current.segments.length } : null
+  return current && !current.work_day.ended_at && open ? { dayId: current.work_day.id, segmentId: open.id, count: segmentRevision(current) } : null
 }
 
 // Observations are local hints only. No time calculation, input monitoring or

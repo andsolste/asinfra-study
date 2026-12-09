@@ -8,7 +8,8 @@ import react from '@vitejs/plugin-react'
 import { nativeDraft, nativeLocalMinute, nativeMinuteInstant, buildNativeCorrection, nativeCorrectionWork, interruptedPeriod } from '../src/lib/native-period.ts'
 import { createFlowHistoryApi, NativeCorrectionError, nativeHistoryWork, mapFlowHistoryPage, withNativeEditorRow } from '../src/lib/flow-history.ts'
 import { createFlowHistoryStore } from '../src/lib/flow-history-store.ts'
-import { mapFlowSnapshot } from '../src/lib/flow-work.ts'
+import { flowDurations, mapFlowSnapshot, segmentRevision } from '../src/lib/flow-work.ts'
+import { startActivityCommand } from '../src/lib/flow-activity.ts'
 import { timestampMicroseconds } from '../src/lib/time-precision.ts'
 
 const id = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -129,6 +130,15 @@ test('SDK sends full separate expected/desired state; curated SQL errors and inc
     response = { code, message: 'RAW PRIVATE SQL' }; status = 400
     await assert.rejects(api.correctNative(edit, signal), e => e instanceof NativeCorrectionError && e.kind === kind && !e.message.includes('RAW'))
   }
+  const deletion = { dayId: edit.dayId, segmentId: edit.segmentId, expected: edit.expected }
+  response = { ...s, segments: [] }; status = 200
+  assert.deepEqual(await api.deleteNative(deletion, signal), response)
+  assert.deepEqual(requests.at(-1), { name: 'flow_work_segment_delete', args: { p_segment_id: id(2), p_work_day_id: id(1),
+    p_expected_started_at: edit.expected.started_at, p_expected_ended_at: edit.expected.ended_at, p_expected_area_id: id(3), p_expected_task_id: id(4) } })
+  response = s
+  await assert.rejects(api.deleteNative(deletion, signal), e => e.kind === 'unknown')
+  response = { code: 'PGRST202' }; status = 404
+  await assert.rejects(api.deleteNative(deletion, signal), /ikke tilgjengelig på serveren/)
 })
 function storeFixture() {
   let s = snapshot(), writes = 0, reads = 0, statsReads = 0, areaReads = 0, mode = 'success', release
@@ -148,10 +158,42 @@ function storeFixture() {
       if (mode === 'lost') throw Error('Committed response lost')
       return s
     },
+    deleteNative: async () => {
+      writes++
+      if (mode === 'stale') throw new NativeCorrectionError('conflict', 'Arbeidsperioden er endret')
+      s = { ...s, segments: [] }
+      if (mode === 'lost') throw Error('Committed response lost')
+      return s
+    },
   }
   const store = createFlowHistoryStore(api, 'UTC')
   return { store, api, edit, set: value => { mode = value }, release: () => release(), counts: () => ({ writes, reads, statsReads, areaReads }) }
 }
+test('deletion reconciles a lost reply and refreshes history, totals and area without a second write', async t => {
+  const f = storeFixture()
+  t.after(() => f.store.disconnect())
+  f.store.connect(); await tick(); await f.store.selectArea(id(3))
+  f.set('lost')
+  const { dayId, segmentId, expected } = f.edit
+  assert.equal(await f.store.deleteNative({ dayId, segmentId, expected }), true)
+  const after = f.store.getSnapshot()
+  assert.deepEqual(after.rows[0].snapshot.segments, [])
+  assert.equal(after.statistics.total, 0)
+  assert.equal(after.area.total.total, 0)
+  assert.match(after.notice, /Slettingen er bekreftet/)
+  assert.equal(f.counts().writes, 1)
+  assert.equal(f.counts().reads, 1)
+})
+test('last deletion leaves a resumable day and advances the stale timer revision', () => {
+  const before = snapshot()
+  const empty = mapFlowSnapshot({ ...before, work_day: { ...before.work_day, ended_at: null, deleted_segment_count: 1 }, segments: [] })
+  assert.equal(segmentRevision(empty), segmentRevision(before) + 1)
+  assert.deepEqual(flowDurations(empty, now), { work: 0, elapsed: 0, pause: 0, current: 0 })
+  const command = startActivityCommand({ areaId: null, taskId: null }, { current: empty }, catalog, () => id(7))
+  assert.equal(command.dayId, empty.work_day.id)
+  assert.equal(command.expectedCount, 2)
+  assert.equal(command.expectedId, null)
+})
 for (const mode of ['success', 'lost', 'stale', 'validation', 'offline']) test('mutation ' + mode + ': recovery, no blind retry, draft safety and canonical refresh', async t => {
   const f = storeFixture(); t.after(() => f.store.disconnect()); f.store.connect(); await tick(); await f.store.selectArea(id(3))
   f.set(mode); const ok = await f.store.correctNative(f.edit), state = f.store.getSnapshot()
@@ -245,16 +287,18 @@ for (const mode of ['validation', 'stale', 'unknown']) test(`paginated ${mode}: 
 test('real native form uses fieldset/labels, stored zone and minute inputs; forgotten end starts blank and activity stays readonly', { timeout: 30000 }, async t => {
   const vite = await createServer({ configFile: false, envFile: false, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, hmr: false }, plugins: [react()] }); t.after(() => vite.close())
   const { default: Form } = await vite.ssrLoadModule('/src/components/NativePeriodForm.tsx')
-  const props = { snapshot: snapshot(), segment: snapshot().segments[0], catalog, now: () => now, busy: false, blocked: false, error: null, onClose() {}, onSave: async () => true }
+  const props = { snapshot: snapshot(), segment: snapshot().segments[0], catalog, now: () => now, busy: false, blocked: false, error: null, onClose() {}, onSave: async () => true, onDelete: async () => true }
   const html = renderToStaticMarkup(createElement(Form, props))
   assert.match(html, /<fieldset[^>]*aria-describedby/); assert.match(html, /<legend>Rediger arbeidsperiode/)
   assert.equal((html.match(/step="60"/g) ?? []).length, 2); assert.match(html, /Tidssone: UTC/)
-  assert.match(html, /Arkivert/); assert.match(html, /Fullført/); assert.match(html, /Lagre korrigering/); assert.doesNotMatch(html, /Slett/)
+  assert.match(html, /Arkivert/); assert.match(html, /Fullført/); assert.match(html, /Lagre korrigering/)
+  assert.match(html, /type="button" class="text-button danger-text">Slett arbeidsperiode/)
   assert.match(html, /aria-pressed="false">Sett arbeidstid til 0 min/)
   const s = snapshot(true), finish = renderToStaticMarkup(createElement(Form, { ...props, snapshot: s, segment: s.segments[0], finishOnly: true }))
   assert.match(finish, /Når sluttet du å jobbe/); assert.match(finish, /Sluttet å jobbe/); assert.match(finish, /value=""/)
   assert.doesNotMatch(finish, /<select|>Fra</); assert.equal((finish.match(/type="datetime-local"/g) ?? []).length, 1)
   assert.match(finish, /Sett arbeidstid til 0 min/)
+  assert.doesNotMatch(finish, /Slett arbeidsperiode/)
   const blocked = renderToStaticMarkup(createElement(Form, { ...props, blocked: true, error: 'Arbeidsperioden er endret' }))
   assert.match(blocked, /<fieldset disabled/); assert.match(blocked, /role="alert"/); assert.match(blocked, /åpne editoren/)
 })

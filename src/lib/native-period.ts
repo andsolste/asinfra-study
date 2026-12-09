@@ -1,9 +1,11 @@
 import type { FlowSnapshot, FlowCatalog } from './flow-work.ts'
+import { segmentRevision } from './flow-work.ts'
 import type { FlowWorkSegment } from '../types/flow.ts'
 import { timestampMicroseconds as micros, durationMilliseconds } from './time-precision.ts'
 
 export type NativeValues = Pick<FlowWorkSegment, 'started_at' | 'ended_at' | 'area_id' | 'task_id'>
 export type NativeSegmentCorrection = { dayId: string; segmentId: string; expected: NativeValues; desired: NativeValues & { ended_at: string } }
+export type NativeSegmentDeletion = Omit<NativeSegmentCorrection, 'desired'>
 export const nativeValues = (s: NativeValues): NativeValues => ({ started_at: s.started_at, ended_at: s.ended_at, area_id: s.area_id, task_id: s.task_id })
 export function sameNativeValues(a: NativeValues, b: NativeValues) {
   return micros(a.started_at) === micros(b.started_at) &&
@@ -14,8 +16,11 @@ export function correctionMatches(snapshot: FlowSnapshot | null, input: NativeSe
   const segment = snapshot?.segments.find(s => s.id === input.segmentId)
   return Boolean(segment && snapshot?.work_day.id === input.dayId && sameNativeValues(segment, input.desired))
 }
+export function deletionMatches(snapshot: FlowSnapshot | null, input: NativeSegmentDeletion) {
+  return snapshot?.work_day.id === input.dayId && !snapshot.segments.some(s => s.id === input.segmentId)
+}
 export function interruptedPeriod(snapshot: FlowSnapshot | null | undefined, notice: { dayId: string; segmentId: string; count: number } | null) {
-  if (!snapshot || !notice || snapshot.work_day.ended_at || snapshot.work_day.id !== notice.dayId || snapshot.segments.length !== notice.count) return null
+  if (!snapshot || !notice || snapshot.work_day.ended_at || snapshot.work_day.id !== notice.dayId || segmentRevision(snapshot) !== notice.count) return null
   return snapshot.segments.find(s => s.id === notice.segmentId && s.ended_at === null) ?? null
 }
 

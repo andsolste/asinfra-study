@@ -74,9 +74,12 @@ export function mapFlowSnapshot(value: unknown): FlowSnapshot | null {
   const date = new Date(d.logical_date + 'T00:00:00Z')
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== d.logical_date) throw invalid()
   try { new Intl.DateTimeFormat('en', { timeZone: d.timezone }).format(date) } catch { throw invalid() }
+  const deleted = d.deleted_segment_count
+  if (deleted !== undefined && (typeof deleted !== 'number' || !Number.isSafeInteger(deleted) || deleted < 0)) throw invalid()
   const day: FlowWorkDay = { id: id(d.id), logical_date: d.logical_date, timezone: d.timezone,
     boundary_at: timestamp(d.boundary_at), cutoff_at: timestamp(d.cutoff_at), started_at: timestamp(d.started_at),
-    ended_at: optionalTime(d.ended_at), created_at: timestamp(d.created_at) }
+    ended_at: optionalTime(d.ended_at), created_at: timestamp(d.created_at),
+    ...(deleted === undefined ? {} : { deleted_segment_count: deleted }) }
   const start = micros(day.started_at), boundary = micros(day.boundary_at), cutoff = micros(day.cutoff_at), close = day.ended_at ? micros(day.ended_at) : cutoff
   if (boundary > start || start >= cutoff || close < boundary || close > cutoff || !Array.isArray(source.segments)) throw invalid()
   const segments = source.segments.map(value => {
@@ -96,6 +99,10 @@ export function mapFlowSnapshot(value: unknown): FlowSnapshot | null {
   }
   return { work_day: day, segments, server_time: timestamp(source.server_time) }
 }
+// The server's existing expected-count argument also tracks removals. A period
+// increments length; removing one decreases length but advances this revision.
+export const segmentRevision = (snapshot: FlowSnapshot) =>
+  snapshot.segments.length + 2 * (snapshot.work_day.deleted_segment_count ?? 0)
 export function mapFlowState(value: unknown): FlowState {
   const source = row(value), current = mapFlowSnapshot(source.current), boundary = optionalTime(source.next_boundary_at), cutoff = optionalTime(source.next_cutoff_at)
   const server = timestamp(source.server_time)
@@ -114,6 +121,7 @@ export function recordedDayEnd(snapshot: FlowSnapshot): string | null {
   return end
 }
 export function flowDurations(snapshot: FlowSnapshot, serverNow: number) {
+  if (!snapshot.segments.length) return { work: 0, elapsed: 0, pause: 0, current: 0 }
   const d = snapshot.work_day, recordedEnd = recordedDayEnd(snapshot)
   const clock = serverClockMicroseconds(serverNow, snapshot.server_time)
   const end = minMicroseconds(micros(d.cutoff_at), clock, recordedEnd ? micros(recordedEnd) : clock)

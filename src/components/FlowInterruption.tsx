@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { FlowWorkspaceData } from '../hooks/useFlowWorkDay'
 import type { FlowHistoryData } from '../hooks/useFlowHistory'
 import type { FlowSnapshot } from '../lib/flow-work'
+import { segmentRevision } from '../lib/flow-work'
 import type { FlowWorkSegment } from '../types/flow'
 import type { NativeSegmentCorrection } from '../lib/native-period'
 import { interruptedPeriod, sameNativeValues } from '../lib/native-period'
@@ -16,7 +17,7 @@ export default function FlowInterruption({ data, history, onCorrect }: {
   const busy = history.mutation !== null
   const disabled = data.phase !== 'running' || Boolean(data.pending) || busy
   const current = data.data?.current
-  const original = editor && current?.work_day.id === editor.snapshot.work_day.id && current.segments.length === editor.count
+  const original = editor && current?.work_day.id === editor.snapshot.work_day.id && segmentRevision(current) === editor.count
     ? current.segments.find(s => s.id === editor.segment.id) : null
   const stale = Boolean(editor && ['running', 'paused', 'idle'].includes(data.phase) && (!original || !sameNativeValues(original, editor.segment)))
   function close() {
