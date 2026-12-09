@@ -21,7 +21,7 @@ import type { TaskRequest } from './Tasks'
 import FlowNavigation, { followFlowLink } from './FlowNavigation'
 import { useFlowNavigation } from '../hooks/useFlowNavigation'
 import { flowLocationUrl, flowViews } from '../lib/flow-navigation'
-import type { NativeSegmentCorrection } from '../lib/native-period'
+import type { NativeSegmentCorrection, NativeSegmentDeletion } from '../lib/native-period'
 
 const detailPanels = { export: 'Eksport', subjects: 'Områder' } as const
 type Panel = keyof typeof detailPanels
@@ -79,11 +79,11 @@ export default function Account({ session }: { session: Session }) {
   }
   function openTask(id: string | null) { requestTask({ id }) }
 
-  async function correctNative(input: NativeSegmentCorrection) {
+  async function changeNative(input: NativeSegmentCorrection | NativeSegmentDeletion) {
     if (flow.pending || !['running', 'paused', 'idle'].includes(flow.phase)) return false
-    const saved = await history.correctNative(input)
+    const saved = await ('desired' in input ? history.correctNative(input) : history.deleteNative(input))
     // Re-read even after uncertainty/conflict: task totals and the current
-    // timer/recovery monitor must observe the canonical corrected segment.
+    // timer/recovery monitor must observe the canonical working periods.
     await flow.reload()
     return saved
   }
@@ -117,11 +117,11 @@ export default function Account({ session }: { session: Session }) {
       </AppHeader>
       <WorkStatus data={flow} location={location} navigate={navigate} />
       <main id="study-content" className="timer-workspace" aria-label={flowViews[location.view]} tabIndex={-1} ref={panelFallback}>
-        <FlowInterruption data={flow} history={history} onCorrect={correctNative} />
+        <FlowInterruption data={flow} history={history} onCorrect={changeNative} />
         {/* Keep workspace/form state across views; only export is intentionally
             unmounted on close so its snapshot/jobs are cancelled as before. */}
         <div className="work-layout" hidden={location.view !== 'work'}>
-          <FlowTimer data={flow} organizationVersion={subjects.subjects} onCutover={history.reload} active={location.view === 'work'} fallbackFocus={panelFallback.current} mutationBusy={history.mutation !== null} history={history} onCorrect={correctNative} focus={<FocusRhythm owner={session.user.id} data={flow} />} />
+          <FlowTimer data={flow} organizationVersion={subjects.subjects} onCutover={history.reload} active={location.view === 'work'} fallbackFocus={panelFallback.current} mutationBusy={history.mutation !== null} history={history} onCorrect={changeNative} onDelete={changeNative} focus={<FocusRhythm owner={session.user.id} data={flow} />} />
           <TaskQueue data={flow} onOpen={openTask} onCreate={() => requestTask({ id: null, create: true })} />
           <WeeklyTasks data={flow} onOpen={openTask} />
         </div>
@@ -141,7 +141,7 @@ export default function Account({ session }: { session: Session }) {
               onClick={event => showPanel('export', event.currentTarget)}>Eksporter</button>
           </div>
           <div hidden={location.insight !== 'overview'}><FlowStatistics data={history} catalog={flow.catalog} /></div>
-          <div hidden={location.insight !== 'history'}><FlowHistory data={history} subjects={subjects} catalog={flow.catalog} onCorrect={correctNative} correctionUnavailable={!!flow.pending || !['running', 'paused', 'idle'].includes(flow.phase)} /></div>
+          <div hidden={location.insight !== 'history'}><FlowHistory data={history} subjects={subjects} catalog={flow.catalog} onCorrect={changeNative} onDelete={changeNative} correctionUnavailable={!!flow.pending || !['running', 'paused', 'idle'].includes(flow.phase)} /></div>
         </div>
       </main>
       <DetailPanel open={panel !== null} title={panel ? detailPanels[panel] : ''}

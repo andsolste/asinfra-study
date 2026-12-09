@@ -1,4 +1,4 @@
-import { activityUsable, browserTimezone } from './flow-work.ts'
+import { activityUsable, browserTimezone, segmentRevision } from './flow-work.ts'
 import type { FlowActivity, FlowCatalog, FlowCommand, FlowState } from './flow-work.ts'
 
 // Timer and queue use ONE command builder, ONE store and the same native RPC.
@@ -8,7 +8,7 @@ export function startActivityCommand(activity: FlowActivity, state: FlowState | 
   const current = state?.current
   if (current) return { kind: 'activity', dayId: current.work_day.id,
     expectedId: current.segments.find(s => s.ended_at === null)?.id ?? null,
-    expectedCount: current.segments.length, nextId: uuid(), ...activity }
+    expectedCount: segmentRevision(current), nextId: uuid(), ...activity }
   const zone = timezone(), boundary = state?.next_boundary_at
   if (!zone || !boundary) throw new Error('Kontroller systemets tidssone og hent status før du starter.')
   return { kind: 'start', dayId: uuid(), segmentId: uuid(), timezone: zone, boundary, ...activity }
@@ -18,5 +18,5 @@ export function startActivityCommand(activity: FlowActivity, state: FlowState | 
 export function pauseActivityCommand(state: FlowState | null): FlowCommand | null {
   const current = state?.current, open = current?.segments.find(s => s.ended_at === null)
   return current && open ? { kind: 'activity', dayId: current.work_day.id, expectedId: open.id,
-    expectedCount: current.segments.length, nextId: null, areaId: null, taskId: null } : null
+    expectedCount: segmentRevision(current), nextId: null, areaId: null, taskId: null } : null
 }

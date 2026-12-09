@@ -2,14 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { FlowCatalog, FlowSnapshot } from '../lib/flow-work'
 import type { FlowWorkSegment } from '../types/flow'
 import { activityName } from '../lib/flow-work'
-import { buildNativeCorrection, nativeCorrectionWork, nativeDraft, nativeLocalMinute } from '../lib/native-period'
-import type { NativeSegmentCorrection } from '../lib/native-period'
+import { buildNativeCorrection, nativeCorrectionWork, nativeDraft, nativeLocalMinute, nativeValues } from '../lib/native-period'
+import type { NativeSegmentCorrection, NativeSegmentDeletion } from '../lib/native-period'
 import { formatDuration } from '../lib/study-sessions'
 
-export default function NativePeriodForm({ snapshot, segment, catalog, now, busy, blocked, disabled = false, error, finishOnly = false, onSave, onClose }: {
+export default function NativePeriodForm({ snapshot, segment, catalog, now, busy, blocked, disabled = false, error, finishOnly = false, onSave, onDelete, onClose }: {
   snapshot: FlowSnapshot; segment: FlowWorkSegment; catalog: FlowCatalog; now: () => number
   busy: boolean; blocked: boolean; disabled?: boolean; error: string | null; finishOnly?: boolean
   onSave: (input: NativeSegmentCorrection) => Promise<boolean>; onClose: () => void
+  onDelete?: (input: NativeSegmentDeletion) => Promise<boolean>
 }) {
   // Frozen original snapshot: a refresh must never silently rebase this draft.
   const [draft, setDraft] = useState(() => nativeDraft(snapshot, segment))
@@ -30,6 +31,21 @@ export default function NativePeriodForm({ snapshot, segment, catalog, now, busy
     submitting.current = true
     try { if (await onSave(input)) onClose() }
     finally { submitting.current = false }
+  }
+  async function remove() {
+    if (!onDelete || !segment.ended_at || submitting.current || busy || blocked || disabled) return
+    const zone = snapshot.work_day.timezone
+    const formatter = new Intl.DateTimeFormat('nb-NO', { timeZone: zone, dateStyle: 'short', timeStyle: 'medium' })
+    const range = `${formatter.format(new Date(segment.started_at))} → ${formatter.format(new Date(segment.ended_at))}`
+    const activity = segment.task_id ? `${names.area} · ${names.task}` : names.area
+    if (!window.confirm(`Slette arbeidsperioden ${range} (${zone})?\n${activity}\n\nPerioden fjernes fra historikk og statistikk. Dette kan ikke angres.`)) return
+    setValidation(null)
+    submitting.current = true
+    try {
+      if (await onDelete({ dayId: snapshot.work_day.id, segmentId: segment.id, expected: nativeValues(segment) })) onClose()
+    } finally {
+      submitting.current = false
+    }
   }
   return <form className="history-form native-period-form" onSubmit={submit}>
     <fieldset disabled={busy || blocked || disabled} aria-describedby={prefix + '-zone'}>
@@ -54,11 +70,14 @@ export default function NativePeriodForm({ snapshot, segment, catalog, now, busy
       }}>Sett arbeidstid til 0 min</button>
       <p className="timer-meta" role="status">Arbeidstid etter endring: {preview ?? 'Velg gyldige tidspunkt'}</p>
       <p className="timer-meta">{draft.resetToZero ? 'Nullstilling valgt: start beholdes og slutt settes til eksakt opprinnelig start, inkludert sekunder og mikrosekunder. Endre et tidsfelt for å oppheve valget.' : 'Nullstilling bruker eksakt opprinnelig start som slutt, ikke det viste minuttet. Velg Lagre korrigering for å lagre.'} Logisk dato, tidssone og dagsgrenser beholdes. Dagsstart følger første registrerte periode; en lukket dag gjenåpnes ikke.{finishOnly && ' Etter lagring er Flow pauset. Fortsett må velges eksplisitt.'}</p>
-      <button type="submit">{busy ? 'Lagrer og kontrollerer …' : 'Lagre korrigering'}</button>
+      <button type="submit">{busy ? 'Oppdaterer …' : 'Lagre korrigering'}</button>
     </fieldset>
     {(validation || error) && <p role="alert" className="auth-error">{validation ?? error}</p>}
     {disabled && !blocked && !busy && <p role="status">Lagring venter på oppdatert status.</p>}
     {blocked && <p role="alert">Grunnlaget må kontrolleres på nytt. Avbryt og åpne editoren fra oppdatert status før ny lagring.</p>}
     <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Avbryt</button>
+    {!finishOnly && onDelete && segment.ended_at && <div className="native-period-delete">
+      <button type="button" className="text-button danger-text" disabled={busy || blocked || disabled} onClick={() => void remove()}>Slett arbeidsperiode</button>
+    </div>}
   </form>
 }

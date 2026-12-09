@@ -35,6 +35,7 @@ export type FlowWorkDay = {
   started_at: string
   ended_at: string | null
   created_at: string
+  deleted_segment_count?: number
 }
 
 export type FlowWorkSegment = {

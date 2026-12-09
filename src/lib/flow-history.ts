@@ -5,8 +5,8 @@ import { createHistoryApi, mapHistoryEntry } from './study-history.ts'
 import type { HistoryEntry, HistoryEdit } from './study-history.ts'
 import { absoluteTime, invalid, record, uuid } from './flow-statistics.ts'
 import { timestampMicroseconds as micros } from './time-precision.ts'
-import { correctionMatches } from './native-period.ts'
-import type { NativeSegmentCorrection } from './native-period.ts'
+import { correctionMatches, deletionMatches } from './native-period.ts'
+import type { NativeSegmentCorrection, NativeSegmentDeletion } from './native-period.ts'
 export type { NativeSegmentCorrection } from './native-period.ts'
 
 export class NativeCorrectionError extends Error {
@@ -20,6 +20,13 @@ function correctionError(code?: string) {
     '23503': 'Området eller oppgaven er ikke gyldig for denne perioden.', '23514': 'Perioden bryter arbeidsdagens grenser eller tilknytningsregler.' }
   return messages[code ?? ''] ? new NativeCorrectionError('validation', messages[code!])
     : new NativeCorrectionError('unknown', 'Korrigeringen kunne ikke bekreftes. Hent status før du prøver igjen.')
+}
+
+function deletionError(code?: string) {
+  if (code === '40001' || code === '42501') return new NativeCorrectionError('conflict', 'Arbeidsperioden er endret eller utilgjengelig. Avbryt og hent status på nytt.')
+  if (code === '22023') return new NativeCorrectionError('validation', 'Pause den pågående arbeidsperioden før du sletter den.')
+  if (code === 'PGRST202' || code === '42883') return new NativeCorrectionError('validation', 'Sletting av arbeidsperioder er ikke tilgjengelig på serveren ennå.')
+  return new NativeCorrectionError('unknown', 'Slettingen kunne ikke bekreftes. Hent status før du prøver igjen.')
 }
 
 export type HistoryCursor = { at: string; source: 'flow' | 'legacy-study'; id: string }
@@ -112,6 +119,18 @@ export function createFlowHistoryApi(client: Pick<SupabaseClient, 'rpc'>) {
       if (error) throw correctionError(error.code)
       const snapshot = mapFlowSnapshot(data)
       if (!correctionMatches(snapshot, input)) throw correctionError()
+      return snapshot
+    },
+    async deleteNative(input: NativeSegmentDeletion, signal: AbortSignal) {
+      signal.throwIfAborted()
+      const e = input.expected
+      const { data, error } = await client.rpc('flow_work_segment_delete', { p_segment_id: input.segmentId, p_work_day_id: input.dayId,
+        p_expected_started_at: e.started_at, p_expected_ended_at: e.ended_at, p_expected_area_id: e.area_id,
+        p_expected_task_id: e.task_id }).abortSignal(signal)
+      signal.throwIfAborted()
+      if (error) throw deletionError(error.code)
+      const snapshot = mapFlowSnapshot(data)
+      if (!deletionMatches(snapshot, input)) throw deletionError()
       return snapshot
     },
     async attribute(input: AttributionEdit, signal: AbortSignal) {
