@@ -46,4 +46,5 @@ export type FlowWorkSegment = {
   started_at: string
   ended_at: string | null
   created_at: string
+  notes?: string | null
 }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { FlowArea, FlowTask, FlowWorkDay, FlowWorkSegment } from '../types/flow.ts'
 import { createTaskApi } from './flow-tasks.ts'
+import { parseFlowNote } from './flow-notes.ts'
 import { validWeekStart, priorityLabels } from './task-planning.ts'
 import { timestampMicroseconds as micros, serverClockMicroseconds, minMicroseconds, positiveMicroseconds, durationMilliseconds as milliseconds, segmentMicroseconds } from './time-precision.ts'
 
@@ -85,7 +86,8 @@ export function mapFlowSnapshot(value: unknown): FlowSnapshot | null {
   const segments = source.segments.map(value => {
     const s = row(value)
     return { id: id(s.id), work_day_id: id(s.work_day_id), area_id: optionalId(s.area_id), task_id: optionalId(s.task_id),
-      started_at: timestamp(s.started_at), ended_at: optionalTime(s.ended_at), created_at: timestamp(s.created_at) }
+      started_at: timestamp(s.started_at), ended_at: optionalTime(s.ended_at), created_at: timestamp(s.created_at),
+      ...(s.notes === undefined ? {} : { notes: parseFlowNote(s.notes) }) }
   }).sort((a, b) => { const difference = micros(a.started_at) - micros(b.started_at)
     return (difference < 0n ? -1 : difference > 0n ? 1 : 0) || Number(a.ended_at === null) - Number(b.ended_at === null) || a.id.localeCompare(b.id) })
   let previousEnd = start
