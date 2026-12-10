@@ -2,6 +2,8 @@ import type { FlowCatalog, FlowCommand, FlowState, FlowSnapshot, createFlowApi }
 import { activityUsable, FlowActionError, segmentRevision } from './flow-work.ts'
 import { TaskActionError, taskApplied } from './flow-tasks.ts'
 import type { TaskCommand } from './flow-tasks.ts'
+import { withFlowNote } from './flow-notes.ts'
+import type { FlowNoteChange } from './flow-notes.ts'
 type Command = FlowCommand | TaskCommand
 type TimerCommand = Extract<FlowCommand, { kind: 'activity' }>
 const isTask = (command: Command): command is TaskCommand => command.kind === 'save-task' || command.kind === 'status-task'
@@ -30,11 +32,14 @@ export function createFlowStore(api: ReturnType<typeof createFlowApi>, options: 
     anchor: null, readRevision: 0, timerWaiting: null }
   let readSequence = 0
   let request: AbortController | null = null, connected = false, queued = false
+  let notesDuringRequest: FlowNoteChange[] = []
   let waitingTimer: { command: TimerCommand; resolve: (applied: boolean) => void } | null = null
   const listeners = new Set<() => void>()
   const update = (values: Partial<State>) => { state = { ...state, ...values }; listeners.forEach(fn => fn()) }
   function accept(data: FlowState, catalog: FlowCatalog, received: number, closed: FlowSnapshot | null, readRevision: number, notice: string | null = null) {
-    const current = data.current
+    const current = data.current ? notesDuringRequest.reduce(withFlowNote, data.current) : null
+    if (closed) closed = notesDuringRequest.reduce(withFlowNote, closed)
+    if (current !== data.current) data = { ...data, current }
     update({ data, catalog, closed, phase: current ? current.segments.some(s => s.ended_at === null) ? 'running' : 'paused' : 'idle',
       pending: null, error: null, notice, anchor: { server: Date.parse(data.server_time), received }, readRevision })
   }
@@ -55,6 +60,7 @@ export function createFlowStore(api: ReturnType<typeof createFlowApi>, options: 
   async function run(command: Command | null, readNotice: string | null = null): Promise<boolean> {
     if (!connected || request) return false
     const controller = new AbortController(); request = controller
+    notesDuringRequest = []
     const timeout = setTimeout(() => controller.abort(), 15000)
     update({ phase: state.data ? 'recovering' : 'loading', error: null,
       ...(command ? { pending: command, timerWaiting: null } : {}) })
@@ -125,6 +131,16 @@ export function createFlowStore(api: ReturnType<typeof createFlowApi>, options: 
         waitingTimer.resolve(false)
         waitingTimer = null
         update({ timerWaiting: null })
+      }
+    },
+    applyNote(change: FlowNoteChange) {
+      if (!connected) return
+      if (request) notesDuringRequest.push(change)
+      const { data, closed } = state
+      const current = data?.current ? withFlowNote(data.current, change) : null
+      const updatedClosed = closed ? withFlowNote(closed, change) : null
+      if (current !== (data?.current ?? null) || updatedClosed !== closed) {
+        update({ data: data && current !== data.current ? { ...data, current } : data, closed: updatedClosed })
       }
     },
     refresh() { if (request) { queued = true; return Promise.resolve(false) } return run(null) },

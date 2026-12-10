@@ -22,6 +22,8 @@ import FlowNavigation, { followFlowLink } from './FlowNavigation'
 import { useFlowNavigation } from '../hooks/useFlowNavigation'
 import { flowLocationUrl, flowViews } from '../lib/flow-navigation'
 import type { NativeSegmentCorrection, NativeSegmentDeletion } from '../lib/native-period'
+import { createFlowNotesApi } from '../lib/flow-notes'
+import type { FlowNoteActions } from '../lib/flow-notes'
 
 const detailPanels = { export: 'Eksport', subjects: 'Områder' } as const
 type Panel = keyof typeof detailPanels
@@ -30,6 +32,21 @@ export default function Account({ session }: { session: Session }) {
   const subjects = useSubjects()
   const history = useFlowHistory()
   const flow = useFlowWorkDay(session.user.id)
+  const [notesApi] = useState(() => createFlowNotesApi(supabase!))
+  const notes: FlowNoteActions = {
+    async read(segmentId, expected) {
+      const saved = await notesApi.read(segmentId)
+      const change = { segmentId, expected, notes: saved }
+      flow.applyNote(change)
+      history.applyNote(change)
+      return saved
+    },
+    async save(change) {
+      await notesApi.save(change)
+      flow.applyNote(change)
+      history.applyNote(change)
+    },
+  }
   const { location, navigate } = useFlowNavigation()
   const [taskRequest, setTaskRequest] = useState<TaskRequest | null>(null)
   const [taskEditing, setTaskEditing] = useState(false)
@@ -121,7 +138,7 @@ export default function Account({ session }: { session: Session }) {
         {/* Keep workspace/form state across views; only export is intentionally
             unmounted on close so its snapshot/jobs are cancelled as before. */}
         <div className="work-layout" hidden={location.view !== 'work'}>
-          <FlowTimer data={flow} organizationVersion={subjects.subjects} onCutover={history.reload} active={location.view === 'work'} fallbackFocus={panelFallback.current} mutationBusy={history.mutation !== null} history={history} onCorrect={changeNative} onDelete={changeNative} focus={<FocusRhythm owner={session.user.id} data={flow} />} />
+          <FlowTimer data={flow} organizationVersion={subjects.subjects} onCutover={history.reload} active={location.view === 'work'} fallbackFocus={panelFallback.current} mutationBusy={history.mutation !== null} history={history} onCorrect={changeNative} onDelete={changeNative} notes={notes} focus={<FocusRhythm owner={session.user.id} data={flow} />} />
           <TaskQueue data={flow} onOpen={openTask} onCreate={() => requestTask({ id: null, create: true })} />
           <WeeklyTasks data={flow} onOpen={openTask} />
         </div>
@@ -141,7 +158,7 @@ export default function Account({ session }: { session: Session }) {
               onClick={event => showPanel('export', event.currentTarget)}>Eksporter</button>
           </div>
           <div hidden={location.insight !== 'overview'}><FlowStatistics data={history} catalog={flow.catalog} /></div>
-          <div hidden={location.insight !== 'history'}><FlowHistory data={history} subjects={subjects} catalog={flow.catalog} onCorrect={changeNative} onDelete={changeNative} correctionUnavailable={!!flow.pending || !['running', 'paused', 'idle'].includes(flow.phase)} /></div>
+          <div hidden={location.insight !== 'history'}><FlowHistory data={history} subjects={subjects} catalog={flow.catalog} onCorrect={changeNative} onDelete={changeNative} notes={notes} correctionUnavailable={!!flow.pending || !['running', 'paused', 'idle'].includes(flow.phase)} /></div>
         </div>
       </main>
       <DetailPanel open={panel !== null} title={panel ? detailPanels[panel] : ''}

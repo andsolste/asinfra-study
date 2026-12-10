@@ -12,12 +12,15 @@ import { formatDuration } from '../lib/study-sessions'
 import DetailPanel from './DetailPanel'
 import FlowFeedback from './FlowFeedback'
 import NativePeriodForm from './NativePeriodForm'
+import PeriodNoteEditor from './PeriodNoteEditor'
+import type { FlowNoteActions } from '../lib/flow-notes'
 
-export default function FlowTimer({ data, organizationVersion, onCutover, active = true, fallbackFocus, mutationBusy = false, history, onCorrect, onDelete, focus }: {
+export default function FlowTimer({ data, organizationVersion, onCutover, active = true, fallbackFocus, mutationBusy = false, history, onCorrect, onDelete, focus, notes }: {
   data: FlowWorkspaceData; organizationVersion: readonly { id: string }[]; onCutover: () => void; active?: boolean; fallbackFocus?: HTMLElement | null; mutationBusy?: boolean
   history?: FlowHistoryData; onCorrect?: (input: NativeSegmentCorrection) => Promise<boolean>
   onDelete?: (input: NativeSegmentDeletion) => Promise<boolean>
   focus?: ReactNode
+  notes?: FlowNoteActions
 }) {
   const [editor, setEditor] = useState<DayPeriodEditor | null>(null)
   const [correcting, setCorrecting] = useState(false)
@@ -131,6 +134,10 @@ export default function FlowTimer({ data, organizationVersion, onCutover, active
           <button type="button" className={open || lastUsable ? 'secondary-button' : undefined} disabled={disabled}
             onClick={event => showActivity(event.currentTarget)}>{!open && !lastUsable ? 'Velg ny aktivitet' : 'Bytt aktivitet'}</button>
         </div>
+        {open && notes && <details className="flow-active-note" key={open.id}>
+          <summary>{open.notes ? 'Rediger notat' : 'Legg til notat'}</summary>
+          <PeriodNoteEditor segment={open} actions={notes} />
+        </details>}
       </div> : <div className="flow-idle">
         <p>Velg en aktivitet, eller start en oppgave fra Neste. Ingen tid teller før du begynner.</p>
         <button type="button" disabled={disabled || !data.data?.next_boundary_at} onClick={event => showActivity(event.currentTarget)}>Velg hva du skal jobbe med</button>
@@ -181,6 +188,7 @@ export default function FlowTimer({ data, organizationVersion, onCutover, active
             const label = activityName({ areaId: s.area_id, taskId: s.task_id }, data.catalog)
             return <li key={s.id}><p><time dateTime={s.started_at}>{local(s.started_at)}</time> → {s.ended_at ? <time dateTime={s.ended_at}>{local(s.ended_at)}</time> : 'Pågår'}</p>
               <strong>{label.area}</strong>{s.task_id && <p>{label.task}</p>}
+              {s.notes && <p className="flow-period-note">{s.notes}</p>}
               {s.ended_at && history && onCorrect && <button type="button" className="text-button" disabled={correctionUnavailable || !!editor}
                 aria-label={`Rediger arbeidsperiode fra ${local(s.started_at)}`}
                 onClick={event => {
@@ -191,7 +199,7 @@ export default function FlowTimer({ data, organizationVersion, onCutover, active
                 catalog={data.catalog} now={() => serverNow} busy={correcting || history.mutation !== null}
                 blocked={staleEditor || history.correctionBlocked === s.id} disabled={correctionUnavailable}
                 error={staleEditor ? 'Arbeidsperioden er endret. Avbryt og åpne editoren fra oppdatert status.' : history.error}
-                onSave={changePeriod} onDelete={onDelete && changePeriod} onClose={closeEditor} />}
+                onSave={changePeriod} onDelete={onDelete && changePeriod} onClose={closeEditor} notes={notes} />}
             </li>
           })}</ol>
         </> : <p>Ingen aktiv Flow-dag. Arbeid i dag er 0 min. En ny dag opprettes først når du begynner å arbeide.</p>}

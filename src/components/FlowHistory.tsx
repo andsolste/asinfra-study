@@ -13,15 +13,17 @@ import { durationMilliseconds, timestampMicroseconds } from '../lib/time-precisi
 import { workMilliseconds } from '../lib/history-time'
 import HistoryForm from './HistoryForm'
 import NativePeriodForm from './NativePeriodForm'
+import type { FlowNoteActions } from '../lib/flow-notes'
 
 const localTime = (iso: string, zone?: string) => new Date(iso).toLocaleString('nb-NO', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' })
 function dayAreas(segments: readonly FlowWorkSegment[], catalog: FlowCatalog) {
   const names = [...new Set(segments.map(s => s.area_id))].map(areaId => activityName({ areaId, taskId: null }, catalog).area)
   return names.slice(0, 2).join(' · ') + (names.length > 2 ? ` · +${names.length - 2} andre` : '')
 }
-export default function FlowHistory({ data, subjects, catalog, onCorrect = data.correctNative, onDelete = data.deleteNative, correctionUnavailable = false }: {
+export default function FlowHistory({ data, subjects, catalog, onCorrect = data.correctNative, onDelete = data.deleteNative, correctionUnavailable = false, notes }: {
   data: FlowHistoryData; subjects: ReturnType<typeof useSubjects>; catalog: FlowCatalog; onCorrect?: (input: NativeSegmentCorrection) => Promise<boolean>; correctionUnavailable?: boolean
   onDelete?: (input: NativeSegmentDeletion) => Promise<boolean>
+  notes?: FlowNoteActions
 }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [segment, setSegment] = useState<{ key: string; value: FlowWorkSegment; snapshot: FlowSnapshot } | null>(null)
@@ -68,12 +70,13 @@ export default function FlowHistory({ data, subjects, catalog, onCorrect = data.
             return <li key={period.key} className={period.kind === 'pause' ? 'is-pause' : ''}>
               <p><time dateTime={period.start}>{localTime(period.start, entry.snapshot.work_day.timezone)}</time> → <time dateTime={period.end}>{localTime(period.end, entry.snapshot.work_day.timezone)}</time></p>
               {period.kind === 'pause' ? <span>Pause · {formatDuration(durationMilliseconds(timestampMicroseconds(period.end) - timestampMicroseconds(period.start)))}</span> : <><span className="history-period-kind">Arbeidsperiode</span><strong>{labels.area}</strong><p>{period.taskId ? labels.task : 'Uten oppgave'}</p>
+                {original?.notes && <p className="flow-period-note">{original.notes}</p>}
                 {original && <button type="button" className="text-button" disabled={disabled || correctionUnavailable || !!editing || !!segment}
                   aria-label={`Rediger arbeidsperiode fra ${localTime(period.start, entry.snapshot.work_day.timezone)}`}
                   onClick={event => { editorOpener.current = event.currentTarget; editorRow.current = entry.key; data.prepareCorrection(); setSegment({ key: entry.key, value: original, snapshot: entry.snapshot }) }}>Rediger arbeidsperiode</button>}
               </>}
               {segment?.key === entry.key && segment.value.id === period.segmentId && <NativePeriodForm key={segment.value.id} snapshot={segment.snapshot} segment={segment.value}
-                catalog={catalog} now={data.now} busy={busy} blocked={data.correctionBlocked === segment.value.id} disabled={correctionUnavailable || data.status !== 'ready'} error={data.error} onSave={onCorrect} onDelete={onDelete} onClose={close} />}
+                catalog={catalog} now={data.now} busy={busy} blocked={data.correctionBlocked === segment.value.id} disabled={correctionUnavailable || data.status !== 'ready'} error={data.error} onSave={onCorrect} onDelete={onDelete} onClose={close} notes={notes} />}
             </li>
           })}</ol>
           <p className="timer-meta">Pause før første aktivitet telles ikke. Eventuell siste pause varer til lagret slutt/dagsgrense. Korriger arbeidsperioder uten å endre arbeidsdagens identitet.</p>

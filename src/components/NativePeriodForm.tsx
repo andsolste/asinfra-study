@@ -5,16 +5,20 @@ import { activityName } from '../lib/flow-work'
 import { buildNativeCorrection, nativeCorrectionWork, nativeDraft, nativeLocalMinute, nativeValues } from '../lib/native-period'
 import type { NativeSegmentCorrection, NativeSegmentDeletion } from '../lib/native-period'
 import { formatDuration } from '../lib/study-sessions'
+import type { FlowNoteActions } from '../lib/flow-notes'
+import PeriodNoteEditor from './PeriodNoteEditor'
 
-export default function NativePeriodForm({ snapshot, segment, catalog, now, busy, blocked, disabled = false, error, finishOnly = false, onSave, onDelete, onClose }: {
+export default function NativePeriodForm({ snapshot, segment, catalog, now, busy, blocked, disabled = false, error, finishOnly = false, onSave, onDelete, onClose, notes }: {
   snapshot: FlowSnapshot; segment: FlowWorkSegment; catalog: FlowCatalog; now: () => number
   busy: boolean; blocked: boolean; disabled?: boolean; error: string | null; finishOnly?: boolean
   onSave: (input: NativeSegmentCorrection) => Promise<boolean>; onClose: () => void
   onDelete?: (input: NativeSegmentDeletion) => Promise<boolean>
+  notes?: FlowNoteActions
 }) {
   // Frozen original snapshot: a refresh must never silently rebase this draft.
   const [draft, setDraft] = useState(() => nativeDraft(snapshot, segment))
   const [validation, setValidation] = useState<string | null>(null)
+  const [noteDirty, setNoteDirty] = useState(false)
   const first = useRef<HTMLInputElement>(null), submitting = useRef(false), prefix = useId()
   useEffect(() => { first.current?.focus() }, [])
   const tasks = catalog.tasks.filter(t => t.area_id === (draft.area || null) || t.id === draft.task)
@@ -23,7 +27,7 @@ export default function NativePeriodForm({ snapshot, segment, catalog, now, busy
   try { preview = formatDuration(nativeCorrectionWork(buildNativeCorrection(snapshot, segment, draft, now(), catalog))) } catch { /* Show validation after explicit submit. */ }
   async function submit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting.current || busy || blocked || disabled) return
+    if (submitting.current || busy || blocked || disabled || noteDirty) return
     setValidation(null)
     let input: NativeSegmentCorrection
     try { input = buildNativeCorrection(snapshot, segment, draft, now(), catalog) }
@@ -70,7 +74,9 @@ export default function NativePeriodForm({ snapshot, segment, catalog, now, busy
       }}>Sett arbeidstid til 0 min</button>
       <p className="timer-meta" role="status">Arbeidstid etter endring: {preview ?? 'Velg gyldige tidspunkt'}</p>
       <p className="timer-meta">{draft.resetToZero ? 'Nullstilling valgt: start beholdes og slutt settes til eksakt opprinnelig start, inkludert sekunder og mikrosekunder. Endre et tidsfelt for å oppheve valget.' : 'Nullstilling bruker eksakt opprinnelig start som slutt, ikke det viste minuttet. Velg Lagre korrigering for å lagre.'} Logisk dato, tidssone og dagsgrenser beholdes. Dagsstart følger første registrerte periode; en lukket dag gjenåpnes ikke.{finishOnly && ' Etter lagring er Flow pauset. Fortsett må velges eksplisitt.'}</p>
-      <button type="submit">{busy ? 'Oppdaterer …' : 'Lagre korrigering'}</button>
+      {!finishOnly && notes && <PeriodNoteEditor segment={segment} actions={notes} onDirtyChange={setNoteDirty} />}
+      {noteDirty && <p className="timer-meta">Lagre eller tilbakestill notatet før du lagrer korrigeringen.</p>}
+      <button type="submit" disabled={noteDirty}>{busy ? 'Oppdaterer …' : 'Lagre korrigering'}</button>
     </fieldset>
     {(validation || error) && <p role="alert" className="auth-error">{validation ?? error}</p>}
     {disabled && !blocked && !busy && <p role="status">Lagring venter på oppdatert status.</p>}

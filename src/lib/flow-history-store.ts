@@ -5,6 +5,8 @@ import { browserTimezone } from './flow-work.ts'
 import { NativeCorrectionError } from './flow-history.ts'
 import { correctionMatches, deletionMatches } from './native-period.ts'
 import type { NativeSegmentCorrection, NativeSegmentDeletion } from './native-period.ts'
+import { withFlowNote } from './flow-notes.ts'
+import type { FlowNoteChange } from './flow-notes.ts'
 
 type Status = 'loading' | 'ready' | 'error'
 type State = {
@@ -15,6 +17,11 @@ type State = {
 }
 type Api = ReturnType<typeof createFlowHistoryApi> & ReturnType<typeof createStatisticsApi>
 type Lane = 'list' | 'statistics' | 'area' | 'write'
+function updateEntryNote(entry: FlowHistoryEntry, change: FlowNoteChange): FlowHistoryEntry {
+  if (entry.source !== 'flow') return entry
+  const snapshot = withFlowNote(entry.snapshot, change)
+  return snapshot === entry.snapshot ? entry : { ...entry, snapshot }
+}
 // Independent read lanes: changing a chart must never reorder history or let a
 // late response replace a newer selection. Writes reconcile all affected views.
 export function createFlowHistoryStore(api: Api, timezone: string | null = browserTimezone()) {
@@ -22,6 +29,7 @@ export function createFlowHistoryStore(api: Api, timezone: string | null = brows
     period: { kind: 'week', anchor: null }, timezone, statistics: null, statisticsStatus: 'loading', statisticsError: null,
     selectedArea: null, area: null, areaStatus: 'loading', areaError: null, mutation: null, error: null, notice: '', correctionBlocked: null }
   let connected = false
+  let notesDuringList: FlowNoteChange[] = []
   const requests: Record<Lane, AbortController | null> = { list: null, statistics: null, area: null, write: null }
   const listeners = new Set<() => void>()
   let anchor: { server: number; received: number } | null = null
@@ -32,12 +40,13 @@ export function createFlowHistoryStore(api: Api, timezone: string | null = brows
   async function list(more = false) {
     if (!connected || more && (requests.list || state.status !== 'ready' || !state.cursor || state.mutation)) return
     const controller = start('list'), cursor = more ? state.cursor : null, previous = more ? state.rows : []
+    notesDuringList = []
     const timeout = setTimeout(() => controller.abort(), 15000)
     update(more ? { loadingMore: true, listError: null } : { status: 'loading', listError: null, cursor: null, loadingMore: false })
     try {
       const page = await api.list(cursor, controller.signal)
       if (requests.list !== controller) return
-      const rows = [...previous, ...page.rows]
+      const rows = [...previous, ...page.rows].map(entry => notesDuringList.reduce(updateEntryNote, entry))
       if (new Set(rows.map(r => r.key)).size !== rows.length || previous.length && page.rows.some(r => Date.parse(r.started_at) > Date.parse(previous.at(-1)!.started_at))) throw new Error()
       syncClock(page.server_time); update({ rows, cursor: page.next_cursor, status: 'ready' })
     } catch {
@@ -115,6 +124,12 @@ export function createFlowHistoryStore(api: Api, timezone: string | null = brows
     connect() { connected = true; update({ mutation: null }); void refresh() },
     disconnect() { connected = false; (Object.keys(requests) as Lane[]).forEach(cancel) },
     refresh, more: () => list(true),
+    applyNote(change: FlowNoteChange) {
+      if (!connected) return
+      if (requests.list) notesDuringList.push(change)
+      const rows = state.rows.map(entry => updateEntryNote(entry, change))
+      if (rows.some((row, index) => row !== state.rows[index])) update({ rows })
+    },
     async selectPeriod(period: FlowPeriod) { if (connected && !state.mutation) { update({ period }); await statistics() } },
     async selectArea(id: string | null | undefined) { if (connected && !state.mutation) { cancel('area'); update({ selectedArea: id === undefined ? null : { id }, area: null, areaError: null }); if (id !== undefined) await area() } },
     async setTimezone(zone: string | null) { if (connected && !state.mutation) { update({ timezone: zone }); await Promise.all([statistics(), area()]) } },
